@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useSessionStore } from '../store/useSessionStore';
 import { useGuestStore } from '../store/useGuestStore';
 import { connectAsGuest, disconnectSocket } from '../lib/socket';
@@ -13,21 +13,53 @@ import { connectAsGuest, disconnectSocket } from '../lib/socket';
  * Event: `order:status` → { orderId, status }
  */
 export const useOrderSocket = () => {
-  const tableNumber = useGuestStore((s) => s.tableNumber);
+  const guestTableNumber = useGuestStore((s) => s.tableNumber);
+  const sessionTableNumber = useSessionStore((s) => s.tableNumber);
+  const tableNumber = guestTableNumber || sessionTableNumber;
   const setOrderStatus = useSessionStore((s) => s.setOrderStatus);
 
+  const [isConnected, setIsConnected] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+
   useEffect(() => {
-    if (!tableNumber) return;
+    if (!tableNumber) {
+      setIsConnected(false);
+      return;
+    }
 
     const socket = connectAsGuest(tableNumber);
 
-    socket.on('order:status', ({ status }: { orderId: string; status: 'received' | 'preparing' | 'ready' | 'served' }) => {
-      setOrderStatus(status);
-    });
+    const handleConnect = () => setIsConnected(true);
+    const handleDisconnect = () => setIsConnected(false);
+
+    const handleStatus = ({
+      orderId,
+      status,
+    }: {
+      orderId: string;
+      status: 'received' | 'preparing' | 'ready' | 'served';
+    }) => {
+      const currentOrderId = useSessionStore.getState().orderId;
+      if (!currentOrderId || currentOrderId === orderId) {
+        setOrderStatus(status);
+        setLastUpdatedAt(Date.now());
+      }
+    };
+
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    socket.on('connect_error', handleDisconnect);
+    socket.on('order:status', handleStatus);
 
     return () => {
-      socket.off('order:status');
-      disconnectSocket();
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
+      socket.off('connect_error', handleDisconnect);
+      socket.off('order:status', handleStatus);
+      disconnectSocket(socket);
+      setIsConnected(false);
     };
   }, [tableNumber, setOrderStatus]);
+
+  return { isConnected, lastUpdatedAt };
 };

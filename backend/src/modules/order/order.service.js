@@ -65,11 +65,11 @@ const updateOrderStatus = async (orderId, status) => {
 
   if (!order) throw ApiError.notfound("Order not found");
 
-  // Notify the guest's table room
+  // Notify both the guest's table room and all connected admins
   try {
-    getIO()
-      .to(`table-${order.tableNumber}`)
-      .emit("order:status", { orderId: order._id, status: order.status });
+    const payload = { orderId: order._id.toString(), status: order.status };
+    const tableRoom = `table-${String(order.tableNumber).trim()}`;
+    getIO().to(tableRoom).to("admin").emit("order:status", payload);
   } catch {
     // Safe to ignore in non-socket contexts
   }

@@ -1,44 +1,57 @@
 import { io, type Socket } from 'socket.io-client';
 
-const SOCKET_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:4000';
+const SOCKET_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
 
 let socket: Socket | null = null;
 
-/** Connect as a guest — join the table room without auth. */
-export const connectAsGuest = (tableNumber: string): Socket => {
-  if (socket?.connected) socket.disconnect();
+const createSocket = (auth: Record<string, string>): Socket => {
+  // Always tear down any existing socket, even if it is still connecting
+  if (socket) {
+    socket.removeAllListeners();
+    socket.disconnect();
+    socket = null;
+  }
 
-  socket = io(SOCKET_URL, {
-    auth: { tableNumber },
+  const nextSocket = io(SOCKET_URL, {
+    auth,
+    withCredentials: true,
     autoConnect: true,
     reconnection: true,
-    reconnectionAttempts: 5,
-    reconnectionDelay: 2000,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 10000,
   });
 
-  return socket;
+  if (import.meta.env.DEV) {
+    nextSocket.on('connect_error', (err) => {
+      console.warn('[socket] Connection error:', err.message);
+    });
+  }
+
+  socket = nextSocket;
+  return nextSocket;
+};
+
+/** Connect as a guest — join the table room without auth. */
+export const connectAsGuest = (tableNumber: string): Socket => {
+  return createSocket({ tableNumber: String(tableNumber).trim() });
 };
 
 /** Connect as an admin — authenticate with JWT access token. */
 export const connectAsAdmin = (accessToken: string): Socket => {
-  if (socket?.connected) socket.disconnect();
-
-  socket = io(SOCKET_URL, {
-    auth: { token: accessToken },
-    autoConnect: true,
-    reconnection: true,
-    reconnectionAttempts: 5,
-    reconnectionDelay: 2000,
-  });
-
-  return socket;
+  return createSocket({ token: accessToken });
 };
 
 /** Get the current socket instance (may be null if not yet connected). */
 export const getSocket = (): Socket | null => socket;
 
-/** Disconnect and clean up. */
-export const disconnectSocket = () => {
-  socket?.disconnect();
-  socket = null;
+/** Disconnect and clean up (safe under React StrictMode double-mounts). */
+export const disconnectSocket = (target?: Socket | null) => {
+  const toClose = target ?? socket;
+  if (!toClose) return;
+  toClose.removeAllListeners();
+  toClose.disconnect();
+  if (toClose === socket) {
+    socket = null;
+  }
 };

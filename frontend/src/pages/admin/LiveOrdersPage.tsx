@@ -22,7 +22,7 @@ const nextLabel: Partial<Record<LiveOrder['status'], string>> = {
 };
 
 export const LiveOrdersPage: React.FC = () => {
-  const { orders, setOrders, seedOrders } = useAdminSocket([]);
+  const { orders, setOrders, seedOrders, isConnected } = useAdminSocket([]);
 
   // Load recent orders on mount (not just socket events)
   useEffect(() => {
@@ -58,8 +58,14 @@ export const LiveOrdersPage: React.FC = () => {
           <p className="text-white/40 text-sm mt-1">Real-time incoming orders</p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-emerald-400 text-sm">Live</span>
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+            }`}
+          />
+          <span className={`text-sm ${isConnected ? 'text-emerald-400' : 'text-amber-400'}`}>
+            {isConnected ? 'Live' : 'Connecting...'}
+          </span>
         </div>
       </div>
 

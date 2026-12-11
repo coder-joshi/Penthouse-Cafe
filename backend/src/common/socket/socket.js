@@ -1,5 +1,6 @@
 import { Server } from "socket.io";
 import { verifyAccessToken } from "../utils/jwt.utils.js";
+import { corsOriginHandler } from "../config/cors.js";
 
 let io;
 
@@ -10,43 +11,52 @@ let io;
 const initSocket = (httpServer) => {
   io = new Server(httpServer, {
     cors: {
-      origin: [
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://10.126.72.80:5173",
-        "http://10.126.72.80:5174",
-      ],
+      origin: corsOriginHandler,
       credentials: true,
     },
   });
 
-  io.on("connection", (socket) => {
-    const { token, tableNumber } = socket.handshake.auth;
+  // Authenticate admin tokens & normalize guest table info before completing handshake
+  io.use((socket, next) => {
+    const { token, tableNumber } = socket.handshake.auth || {};
 
-    // ── Admin socket connection ──────────────────────────────────────────
     if (token) {
       try {
         const decoded = verifyAccessToken(token);
-        if (decoded.role === "admin") {
-          socket.join("admin");
-          console.log(`[socket] Admin connected: ${socket.id}`);
+        if (decoded.role !== "admin") {
+          return next(new Error("FORBIDDEN"));
         }
+        socket.data.isAdmin = true;
+        socket.data.userId = decoded.id;
       } catch {
-        console.warn(`[socket] Invalid admin token — disconnecting ${socket.id}`);
-        socket.disconnect(true);
-        return;
+        console.warn(`[socket] Invalid admin token rejected for ${socket.id}`);
+        return next(new Error("UNAUTHORIZED"));
       }
     }
 
+    if (tableNumber !== undefined && tableNumber !== null && String(tableNumber).trim() !== "") {
+      socket.data.tableNumber = String(tableNumber).trim();
+    }
+
+    return next();
+  });
+
+  io.on("connection", (socket) => {
+    // ── Admin socket connection ──────────────────────────────────────────
+    if (socket.data.isAdmin) {
+      socket.join("admin");
+      console.log(`[socket] Admin connected: ${socket.id}`);
+    }
+
     // ── Guest socket connection ──────────────────────────────────────────
-    if (tableNumber) {
-      const room = `table-${tableNumber}`;
+    if (socket.data.tableNumber) {
+      const room = `table-${socket.data.tableNumber}`;
       socket.join(room);
       console.log(`[socket] Guest joined room ${room}: ${socket.id}`);
     }
 
-    socket.on("disconnect", () => {
-      console.log(`[socket] Disconnected: ${socket.id}`);
+    socket.on("disconnect", (reason) => {
+      console.log(`[socket] Disconnected (${reason}): ${socket.id}`);
     });
   });
 

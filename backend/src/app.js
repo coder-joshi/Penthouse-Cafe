@@ -5,31 +5,18 @@ import guestRoutes from "./modules/guest/guest.routes.js";
 import orderRoutes from "./modules/order/order.routes.js";
 import menuRoutes from "./modules/menu/menu.routes.js";
 import cookieParser from "cookie-parser";
+import { isAllowedOrigin } from "./common/config/cors.js";
 
 const app = express();
 
-// CORS — allow Vite dev server & production frontend
+// CORS — allow Vite dev server, LAN IPs in dev, & configured production frontend
 app.use((req, res, next) => {
-  const allowedOrigins = [
-    "http://localhost:5173",
-    "http://localhost:5174",
-    "http://10.126.72.80:5173",
-    "http://10.126.72.80:5174",
-  ];
-  
-  // Add production frontend URL from environment variable if it exists
-  if (process.env.FRONTEND_URL) {
-    allowedOrigins.push(process.env.FRONTEND_URL);
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
   }
 
-  const origin = req.headers.origin;
-  if (allowedOrigins.includes(origin)) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-  } else if (origin) {
-    // Optional: Allow all if testing, or be strict. For Render/Vercel setup, it's safer to just reflect the origin if we want to be flexible, but let's stick to allowed origins.
-    // For now, if no match, we don't set the header. 
-  }
-  
   res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,x-guest-token");

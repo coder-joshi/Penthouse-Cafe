@@ -69,7 +69,7 @@ export const GuestRegistrationPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-full bg-ink flex flex-col items-center relative">
+    <div className="min-h-dvh w-full bg-ink flex flex-col items-center justify-center relative overflow-hidden">
       {/* Background */}
       <div
         className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-20"
