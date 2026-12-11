@@ -6,13 +6,21 @@ const register = async (req, res) => {
   apiResponse.created(res, "Successful", user);
 };
 
+const getRefreshCookieOptions = () => {
+  const isProd = process.env.NODE_ENV === "production";
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "None" : "Lax",
+    path: "/",
+  };
+};
+
 const login = async (req, res) => {
   const { user, accessToken, refreshToken } = await authService.login(req.body);
 
   res.cookie("refreshToken", refreshToken, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "None",
+    ...getRefreshCookieOptions(),
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
   });
 
@@ -21,7 +29,7 @@ const login = async (req, res) => {
 
 const logout = async (req, res) => {
   await authService.logout(req.user.id);
-  res.clearCookie("refreshToken");
+  res.clearCookie("refreshToken", getRefreshCookieOptions());
   apiResponse.ok(res, "Logout Success");
 };
 

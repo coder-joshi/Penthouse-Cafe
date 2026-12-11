@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import { verifyAccessToken } from "../utils/jwt.utils.js";
 import { corsOriginHandler } from "../config/cors.js";
+import { validateGuestToken } from "../../modules/guest/guest.service.js";
 
 let io;
 
@@ -16,9 +17,9 @@ const initSocket = (httpServer) => {
     },
   });
 
-  // Authenticate admin tokens & normalize guest table info before completing handshake
-  io.use((socket, next) => {
-    const { token, tableNumber } = socket.handshake.auth || {};
+  // Authenticate admin JWTs & guest session tokens before completing handshake
+  io.use(async (socket, next) => {
+    const { token, guestToken } = socket.handshake.auth || {};
 
     if (token) {
       try {
@@ -28,17 +29,26 @@ const initSocket = (httpServer) => {
         }
         socket.data.isAdmin = true;
         socket.data.userId = decoded.id;
+        return next();
       } catch {
         console.warn(`[socket] Invalid admin token rejected for ${socket.id}`);
         return next(new Error("UNAUTHORIZED"));
       }
     }
 
-    if (tableNumber !== undefined && tableNumber !== null && String(tableNumber).trim() !== "") {
-      socket.data.tableNumber = String(tableNumber).trim();
+    if (guestToken) {
+      try {
+        const guest = await validateGuestToken(String(guestToken));
+        socket.data.guestId = guest._id.toString();
+        socket.data.tableNumber = String(guest.tableNumber).trim();
+        return next();
+      } catch {
+        console.warn(`[socket] Invalid guest token rejected for ${socket.id}`);
+        return next(new Error("UNAUTHORIZED"));
+      }
     }
 
-    return next();
+    return next(new Error("UNAUTHORIZED"));
   });
 
   io.on("connection", (socket) => {

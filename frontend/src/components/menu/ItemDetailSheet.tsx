@@ -1,26 +1,33 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useCartStore } from '../../store/useCartStore';
-import { getItemById } from '../../data/menu';
+import { getItemById, type MenuItem } from '../../data/menu';
 import { VegIndicator } from '../ui/VegIndicator';
 import { QuantityStepper } from '../ui/QuantityStepper';
 import { triggerFlyToCart } from '../../utils/animationUtils';
 
 interface ItemDetailSheetProps {
   itemId: string | null;
+  items?: MenuItem[];
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({ itemId, isOpen, onClose }) => {
+export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({ itemId, items, isOpen, onClose }) => {
   const addItem = useCartStore((state) => state.addItem);
   
   const [selectedCustomizations, setSelectedCustomizations] = useState<Record<string, string[]>>({});
   const [quantity, setQuantity] = useState(1);
   const [isAdded, setIsAdded] = useState(false);
   const [activeOpen, setActiveOpen] = useState(false);
-  const [displayedItem, setDisplayedItem] = useState<any>(null);
+  const [displayedItem, setDisplayedItem] = useState<MenuItem | null>(null);
 
-  const item = useMemo(() => itemId ? getItemById(itemId) : null, [itemId]);
+  const item = useMemo(() => {
+    if (!itemId) return null;
+    if (items && items.length > 0) {
+      return items.find((i) => i.id === itemId) ?? getItemById(itemId) ?? null;
+    }
+    return getItemById(itemId) ?? null;
+  }, [itemId, items]);
 
   // Sync state with isOpen prop to handle smooth animations
   useEffect(() => {

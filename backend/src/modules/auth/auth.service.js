@@ -66,7 +66,7 @@ const login = async ({ email, password }) => {
 };
 
 const refresh = async (token) => {
-  if (!token) return ApiError.unauthorized("Refresh token missing");
+  if (!token) throw ApiError.unauthorized("Refresh token missing");
   const decoded = verifyRefreshToken(token);
 
   const user = await User.findById(decoded.id).select("+refreshToken");

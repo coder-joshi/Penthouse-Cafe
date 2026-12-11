@@ -1,6 +1,110 @@
+import mongoose from "mongoose";
 import Order from "./order.model.js";
+import MenuItem from "../menu/menu.model.js";
 import ApiError from "../../common/utils/api-error.js";
 import { getIO } from "../../common/socket/socket.js";
+
+const TAX_RATE = 0.05; // 5% GST
+const STATUS_ORDER = ["received", "preparing", "ready", "served"];
+
+const roundCurrency = (amount) => Math.round(amount * 100) / 100;
+
+/**
+ * Resolve & validate item prices against the database MenuItem collection
+ * whenever items exist in DB, and always compute subtotal/tax/total server-side.
+ */
+const sanitizeAndPriceItems = async (rawItems, restaurantSlug) => {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw ApiError.badRequest("Order must contain at least one item");
+  }
+
+  const objectIds = rawItems
+    .map((item) => item.menuItemId)
+    .filter((id) => typeof id === "string" && mongoose.Types.ObjectId.isValid(id));
+
+  const dbItems =
+    objectIds.length > 0
+      ? await MenuItem.find({ _id: { $in: objectIds }, restaurantSlug }).lean()
+      : [];
+  const dbMap = new Map(dbItems.map((doc) => [doc._id.toString(), doc]));
+
+  let subtotal = 0;
+
+  const validatedItems = rawItems.map((item) => {
+    const qty = Number(item.quantity);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+      throw ApiError.badRequest("Item quantity must be an integer between 1 and 50");
+    }
+
+    const dbItem = dbMap.get(String(item.menuItemId));
+    if (dbItem) {
+      if (!dbItem.isAvailable) {
+        throw ApiError.badRequest(`"${dbItem.name}" is currently unavailable`);
+      }
+
+      // Recompute customization extras from DB options if defined
+      const validatedCustomizations = Array.isArray(item.customizations)
+        ? item.customizations.map((cust) => {
+            const dbGroup = dbItem.customizations?.find((g) => g.id === cust.customizationId);
+            const dbOpt = dbGroup?.options?.find((o) => o.label === cust.value || o.id === cust.value);
+            const extraPrice = dbOpt ? Math.max(0, Number(dbOpt.extraPrice) || 0) : 0;
+            return {
+              customizationId: String(cust.customizationId || ""),
+              label: String(dbGroup?.label || cust.label || ""),
+              value: String(dbOpt?.label || cust.value || ""),
+              extraPrice,
+            };
+          })
+        : [];
+
+      const extrasPerUnit = validatedCustomizations.reduce((s, c) => s + c.extraPrice, 0);
+      const unitPrice = roundCurrency(Number(dbItem.price) + extrasPerUnit);
+      subtotal += unitPrice * qty;
+
+      return {
+        menuItemId: dbItem._id.toString(),
+        name: dbItem.name,
+        price: unitPrice,
+        quantity: qty,
+        customizations: validatedCustomizations,
+        specialInstructions: String(item.specialInstructions || "").slice(0, 300),
+      };
+    }
+
+    // Fallback for static menu items if DB menu has not yet been seeded
+    const fallbackPrice = Number(item.price);
+    if (!Number.isFinite(fallbackPrice) || fallbackPrice <= 0) {
+      throw ApiError.badRequest(`Invalid price for item "${item.name || item.menuItemId}"`);
+    }
+
+    const validatedCustomizations = Array.isArray(item.customizations)
+      ? item.customizations.map((cust) => ({
+          customizationId: String(cust.customizationId || ""),
+          label: String(cust.label || ""),
+          value: String(cust.value || ""),
+          extraPrice: Math.max(0, Number(cust.extraPrice) || 0),
+        }))
+      : [];
+
+    const unitPrice = roundCurrency(fallbackPrice);
+    subtotal += unitPrice * qty;
+
+    return {
+      menuItemId: String(item.menuItemId),
+      name: String(item.name || "Menu Item").slice(0, 120),
+      price: unitPrice,
+      quantity: qty,
+      customizations: validatedCustomizations,
+      specialInstructions: String(item.specialInstructions || "").slice(0, 300),
+    };
+  });
+
+  subtotal = roundCurrency(subtotal);
+  const tax = roundCurrency(subtotal * TAX_RATE);
+  const total = roundCurrency(subtotal + tax);
+
+  return { validatedItems, subtotal, tax, total };
+};
 
 /**
  * Create a new order tied to a guest session.
@@ -11,20 +115,22 @@ const createOrder = async ({
   restaurantSlug,
   guestId,
   items,
-  subtotal,
-  tax,
-  total,
   specialInstructions = "",
 }) => {
-  const order = await Order.create({
-    tableNumber,
-    restaurantSlug,
-    guest: guestId,
+  const { validatedItems, subtotal, tax, total } = await sanitizeAndPriceItems(
     items,
+    restaurantSlug
+  );
+
+  const order = await Order.create({
+    tableNumber: String(tableNumber).trim(),
+    restaurantSlug: String(restaurantSlug).trim(),
+    guest: guestId,
+    items: validatedItems,
     subtotal,
     tax,
     total,
-    specialInstructions,
+    specialInstructions: String(specialInstructions || "").slice(0, 500),
     status: "received",
   });
 
@@ -45,25 +151,35 @@ const createOrder = async ({
  * Get all orders for a specific table (guest use).
  */
 const getOrdersByTable = async (tableNumber, restaurantSlug) => {
-  return Order.find({ tableNumber, restaurantSlug }).sort({ createdAt: -1 });
+  const filter = { tableNumber: String(tableNumber).trim() };
+  if (restaurantSlug) filter.restaurantSlug = String(restaurantSlug).trim();
+  return Order.find(filter).sort({ createdAt: -1 });
 };
 
 /**
- * Update order status (admin use). Emits 'order:status' to the table room.
+ * Update order status (admin use). Enforces forward-only progression and
+ * emits 'order:status' to both the table room and admin room.
  */
 const updateOrderStatus = async (orderId, status) => {
-  const validStatuses = ["received", "preparing", "ready", "served"];
-  if (!validStatuses.includes(status)) {
-    throw ApiError.badRequest(`Invalid status. Must be one of: ${validStatuses.join(", ")}`);
+  if (!STATUS_ORDER.includes(status)) {
+    throw ApiError.badRequest(`Invalid status. Must be one of: ${STATUS_ORDER.join(", ")}`);
   }
 
-  const order = await Order.findByIdAndUpdate(
-    orderId,
-    { status },
-    { new: true }
-  ).populate("guest", "name tableNumber");
-
+  const order = await Order.findById(orderId).populate("guest", "name tableNumber");
   if (!order) throw ApiError.notfound("Order not found");
+
+  const currentIdx = STATUS_ORDER.indexOf(order.status);
+  const nextIdx = STATUS_ORDER.indexOf(status);
+  if (nextIdx < currentIdx) {
+    throw ApiError.badRequest(
+      `Cannot move order backwards from "${order.status}" to "${status}"`
+    );
+  }
+
+  if (order.status !== status) {
+    order.status = status;
+    await order.save();
+  }
 
   // Notify both the guest's table room and all connected admins
   try {
@@ -75,6 +191,36 @@ const updateOrderStatus = async (orderId, status) => {
   }
 
   return order;
+};
+
+/**
+ * Mark a guest's unsettled orders at their table as settled.
+ */
+const settleTableOrders = async ({ guestId, tableNumber, restaurantSlug, paymentMethod, tipAmount = 0 }) => {
+  const validMethods = ["upi", "card", "cash"];
+  if (!validMethods.includes(paymentMethod)) {
+    throw ApiError.badRequest(`Payment method must be one of: ${validMethods.join(", ")}`);
+  }
+  const safeTip = Math.max(0, Number(tipAmount) || 0);
+
+  const result = await Order.updateMany(
+    {
+      guest: guestId,
+      tableNumber: String(tableNumber).trim(),
+      restaurantSlug: String(restaurantSlug).trim(),
+      isSettled: { $ne: true },
+    },
+    {
+      $set: {
+        isSettled: true,
+        paymentMethod,
+        tipAmount: safeTip,
+        settledAt: new Date(),
+      },
+    }
+  );
+
+  return { settledCount: result.modifiedCount };
 };
 
 /**
@@ -102,4 +248,11 @@ const getOrderById = async (orderId) => {
   return order;
 };
 
-export { createOrder, getOrdersByTable, updateOrderStatus, getAllOrders, getOrderById };
+export {
+  createOrder,
+  getOrdersByTable,
+  updateOrderStatus,
+  settleTableOrders,
+  getAllOrders,
+  getOrderById,
+};

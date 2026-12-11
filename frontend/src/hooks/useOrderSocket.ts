@@ -13,21 +13,19 @@ import { connectAsGuest, disconnectSocket } from '../lib/socket';
  * Event: `order:status` → { orderId, status }
  */
 export const useOrderSocket = () => {
-  const guestTableNumber = useGuestStore((s) => s.tableNumber);
-  const sessionTableNumber = useSessionStore((s) => s.tableNumber);
-  const tableNumber = guestTableNumber || sessionTableNumber;
+  const sessionToken = useGuestStore((s) => s.sessionToken);
   const setOrderStatus = useSessionStore((s) => s.setOrderStatus);
 
   const [isConnected, setIsConnected] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!tableNumber) {
+    if (!sessionToken) {
       setIsConnected(false);
       return;
     }
 
-    const socket = connectAsGuest(tableNumber);
+    const socket = connectAsGuest(sessionToken);
 
     const handleConnect = () => setIsConnected(true);
     const handleDisconnect = () => setIsConnected(false);
@@ -59,7 +57,7 @@ export const useOrderSocket = () => {
       disconnectSocket(socket);
       setIsConnected(false);
     };
-  }, [tableNumber, setOrderStatus]);
+  }, [sessionToken, setOrderStatus]);
 
   return { isConnected, lastUpdatedAt };
 };

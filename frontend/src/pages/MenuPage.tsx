@@ -4,21 +4,73 @@ import { MenuCategoryNav } from '../components/menu/MenuCategoryNav';
 import { MenuBentoGrid } from '../components/menu/MenuBentoGrid';
 import { ItemDetailSheet } from '../components/menu/ItemDetailSheet';
 import { MyBillSheet } from '../components/cart/MyBillSheet';
-import { categories, getItemsByCategory } from '../data/menu';
+import { categories, getItemsByCategory, type MenuItem } from '../data/menu';
 import { useCartStore } from '../store/useCartStore';
 import { useSessionStore } from '../store/useSessionStore';
+import { guestApi } from '../lib/axios';
+
+interface ApiMenuItem {
+  _id: string;
+  name: string;
+  description?: string;
+  price: number;
+  category: string;
+  isVeg?: boolean;
+  isFeatured?: boolean;
+  spiceLevel?: 0 | 1 | 2 | 3;
+  image?: string;
+  customizations?: MenuItem['customizations'];
+  tags?: string[];
+}
 
 export const MenuPage: React.FC = () => {
-  const { itemId: routeItemId } = useParams<{
+  const { restaurantSlug, itemId: routeItemId } = useParams<{
+    restaurantSlug?: string;
     itemId?: string;
   }>();
   const { } = useCartStore();
   const { placedOrders, getGrandTotal } = useSessionStore();
   const [isBillOpen, setIsBillOpen] = useState(false);
+  const [liveItems, setLiveItems] = useState<MenuItem[] | null>(null);
 
   const [activeCategoryId, setActiveCategoryId] = useState<string>(categories[0]?.id || '');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(routeItemId || null);
   const sectionRefs = useRef<(HTMLElement | null)[]>([]);
+
+  // Fetch live menu items from DB (falls back to static menu if DB has not been seeded yet)
+  useEffect(() => {
+    const slug = restaurantSlug || 'penthouse-cafe';
+    let cancelled = false;
+    guestApi
+      .get<{ data: ApiMenuItem[] }>(`/menu?restaurantSlug=${encodeURIComponent(slug)}&onlyAvailable=true`)
+      .then((res) => {
+        if (cancelled) return;
+        const rows = res.data?.data;
+        if (Array.isArray(rows) && rows.length > 0) {
+          setLiveItems(
+            rows.map((doc) => ({
+              id: doc._id,
+              name: doc.name,
+              description: doc.description ?? '',
+              price: doc.price,
+              category: doc.category,
+              isVeg: doc.isVeg ?? true,
+              isFeatured: doc.isFeatured ?? false,
+              spiceLevel: doc.spiceLevel ?? 0,
+              image: doc.image ?? '',
+              customizations: doc.customizations ?? [],
+              tags: doc.tags ?? [],
+            }))
+          );
+        }
+      })
+      .catch(() => {
+        // Keep static menu fallback on network error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [restaurantSlug]);
 
   // Open sheet if route has itemId
   useEffect(() => {
@@ -109,7 +161,11 @@ export const MenuPage: React.FC = () => {
         {/* Content */}
         <div className="flex-1 px-4 lg:px-8 lg:mt-6 overflow-hidden">
           {categories.map((category, index) => {
-            const items = getItemsByCategory(category.id);
+            const items = liveItems
+              ? liveItems.filter((item) => item.category === category.id)
+              : getItemsByCategory(category.id);
+
+            if (liveItems && items.length === 0) return null;
 
             // Full-bleed dark rhythm break before beverages
             const showRhythmBreak = category.id === 'beverages';
@@ -167,6 +223,7 @@ export const MenuPage: React.FC = () => {
       {/* Item Detail Sheet */}
       <ItemDetailSheet
         itemId={selectedItemId}
+        items={liveItems ?? undefined}
         isOpen={selectedItemId !== null}
         onClose={handleCloseSheet}
       />

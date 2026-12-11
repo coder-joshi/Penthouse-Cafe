@@ -32,9 +32,9 @@ const createSocket = (auth: Record<string, string>): Socket => {
   return nextSocket;
 };
 
-/** Connect as a guest — join the table room without auth. */
-export const connectAsGuest = (tableNumber: string): Socket => {
-  return createSocket({ tableNumber: String(tableNumber).trim() });
+/** Connect as a guest — authenticate with guest session token to join their verified table room. */
+export const connectAsGuest = (guestToken: string): Socket => {
+  return createSocket({ guestToken });
 };
 
 /** Connect as an admin — authenticate with JWT access token. */

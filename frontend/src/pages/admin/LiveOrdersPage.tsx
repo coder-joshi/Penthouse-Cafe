@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { adminApi } from '../../lib/axios';
 import { useAdminSocket, type LiveOrder } from '../../hooks/useAdminSocket';
 
@@ -23,6 +23,7 @@ const nextLabel: Partial<Record<LiveOrder['status'], string>> = {
 
 export const LiveOrdersPage: React.FC = () => {
   const { orders, setOrders, seedOrders, isConnected } = useAdminSocket([]);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   // Load recent orders on mount (not just socket events)
   useEffect(() => {
@@ -34,7 +35,8 @@ export const LiveOrdersPage: React.FC = () => {
 
   const handleStatusChange = async (order: LiveOrder) => {
     const next = nextStatus[order.status];
-    if (!next) return;
+    if (!next || updatingId === order._id) return;
+    setUpdatingId(order._id);
     try {
       await adminApi.patch(`/orders/${order._id}/status`, { status: next });
       // Optimistic update — socket event will also sync
@@ -43,6 +45,8 @@ export const LiveOrdersPage: React.FC = () => {
       );
     } catch {
       alert('Failed to update order status');
+    } finally {
+      setUpdatingId(null);
     }
   };
 
@@ -84,6 +88,7 @@ export const LiveOrdersPage: React.FC = () => {
           <OrderCard
             key={order._id}
             order={order}
+            updating={updatingId === order._id}
             onAction={() => handleStatusChange(order)}
           />
         ))}
@@ -107,10 +112,11 @@ export const LiveOrdersPage: React.FC = () => {
 // ── Order card ─────────────────────────────────────────────────────────────────
 interface OrderCardProps {
   order: LiveOrder;
+  updating?: boolean;
   onAction: () => void;
 }
 
-const OrderCard: React.FC<OrderCardProps> = ({ order, onAction }) => {
+const OrderCard: React.FC<OrderCardProps> = ({ order, updating = false, onAction }) => {
   const next = nextStatus[order.status];
 
   const timeAgo = (iso: string) => {
@@ -139,9 +145,10 @@ const OrderCard: React.FC<OrderCardProps> = ({ order, onAction }) => {
           {next && (
             <button
               onClick={onAction}
-              className="bg-[#C5A059] text-black text-xs font-semibold px-3 py-1.5 rounded-[4px] hover:bg-[#d4b070] transition-colors whitespace-nowrap"
+              disabled={updating}
+              className="bg-[#C5A059] text-black text-xs font-semibold px-3 py-1.5 rounded-[4px] hover:bg-[#d4b070] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {nextLabel[order.status]}
+              {updating ? 'Updating…' : nextLabel[order.status]}
             </button>
           )}
         </div>

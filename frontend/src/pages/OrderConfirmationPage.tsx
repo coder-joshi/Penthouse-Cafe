@@ -66,9 +66,12 @@ export const OrderConfirmationPage = () => {
 
     const fetchLatestStatus = async () => {
       try {
-        const res = await guestApi.get(`/orders/table/${tableNumber}`, {
-          headers: { 'x-guest-token': sessionToken ?? '' },
-        });
+        const res = await guestApi.get(
+          `/orders/table/${tableNumber}${restaurantSlug ? `?restaurantSlug=${encodeURIComponent(restaurantSlug)}` : ''}`,
+          {
+            headers: { 'x-guest-token': sessionToken ?? '' },
+          }
+        );
         const orders = res.data.data;
         const currentOrder = orders.find(
           (o: { _id: string; status: OrderStepStatus }) => o._id === orderId

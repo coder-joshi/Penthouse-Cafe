@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useSessionStore } from '../../store/useSessionStore';
 import { useCartStore } from '../../store/useCartStore';
+import { useGuestStore } from '../../store/useGuestStore';
+import { guestApi } from '../../lib/axios';
 import { useNavigate } from 'react-router-dom';
 
 interface CheckoutModalProps {
@@ -11,6 +13,7 @@ interface CheckoutModalProps {
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { tableNumber, getGrandTotal, settleBill, isBillSettled, paymentMethod, tipAmount, clearSession } = useSessionStore();
+  const { sessionToken } = useGuestStore();
   
   // Also consider active cart items if they are checking out everything at once
   const { items: cartItems, getTotal: getCartTotal, clearCart } = useCartStore();
@@ -42,23 +45,32 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
 
   const hasUnplacedItems = cartItems.length > 0;
 
-  const handlePay = () => {
-    if (!selectedPayment) return;
-    
+  const handlePay = async () => {
+    if (!selectedPayment || isProcessing) return;
+
     setIsProcessing(true);
-    
-    // Simulate payment processing
-    setTimeout(() => {
-      // If there are unplaced items, conceptually they are being ordered & paid for now.
-      // In a real app, we'd hit an API to finalize the order.
-      // Here, we just clear the active cart and settle.
+
+    try {
+      if (tableNumber && sessionToken) {
+        await guestApi.post(
+          `/orders/table/${tableNumber}/settle`,
+          { paymentMethod: selectedPayment, tipAmount: selectedTip },
+          { headers: { 'x-guest-token': sessionToken } }
+        );
+      }
       if (hasUnplacedItems) {
         clearCart();
       }
-      
       settleBill(selectedPayment, selectedTip);
+    } catch {
+      // Fall back to local receipt settlement if offline so guest isn't blocked
+      if (hasUnplacedItems) {
+        clearCart();
+      }
+      settleBill(selectedPayment, selectedTip);
+    } finally {
       setIsProcessing(false);
-    }, 1500);
+    }
   };
 
   const handleCloseSession = () => {

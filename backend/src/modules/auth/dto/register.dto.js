@@ -9,7 +9,8 @@ class RegisterDto extends BaseDto {
       .min(8)
       .message("Password must contain a minimum of 8 characters")
       .required(),
-    role: Joi.string().valid("customer", "seller", "procurement_officer", "admin").default("customer"),
+    // Public registration is restricted to standard customer role only
+    role: Joi.string().valid("customer").default("customer"),
   });
 }
 

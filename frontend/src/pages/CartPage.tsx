@@ -12,7 +12,7 @@ export const CartPage = () => {
   const navigate = useNavigate();
   const { items, clearCart, getSubtotal, getTax, getTotal } = useCartStore();
   const { tableNumber, restaurantSlug, setOrder, addPlacedOrder } = useSessionStore();
-  const { sessionToken } = useGuestStore();
+  const { sessionToken, clearGuest } = useGuestStore();
   const [specialInstructions, setSpecialInstructions] = useState('');
   const [editingItem, setEditingItem] = useState<CartItem | null>(null);
   const [placing, setPlacing] = useState(false);
@@ -80,8 +80,18 @@ export const CartPage = () => {
       setOrder(order._id);
       clearCart();
       navigate(confirmPath);
-    } catch {
-      setOrderError('Could not place your order. Please try again.');
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { status?: number; data?: { message?: string } } };
+      if (axiosErr?.response?.status === 401) {
+        clearGuest();
+        if (restaurantSlug && tableNumber) {
+          navigate(`/r/${restaurantSlug}/t/${tableNumber}/register`, { replace: true });
+          return;
+        }
+      }
+      setOrderError(
+        axiosErr?.response?.data?.message || 'Could not place your order. Please try again.'
+      );
     } finally {
       setPlacing(false);
     }

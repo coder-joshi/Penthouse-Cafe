@@ -42,10 +42,14 @@ const guestSchema = new mongoose.Schema(
     sessionToken: {
       type: String,
       required: true,
+      unique: true,
+      index: true,
       select: false,
     },
   },
   { timestamps: true }
 );
+
+guestSchema.index({ restaurantSlug: 1, createdAt: -1 });
 
 export default mongoose.model("Guest", guestSchema);

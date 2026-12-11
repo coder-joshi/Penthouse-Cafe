@@ -8,6 +8,7 @@ const router = Router();
 // ── Guest Routes (x-guest-token header) ─────────────────────────────────────
 router.post("/", authenticateGuest, controller.createOrder);
 router.get("/table/:tableNumber", authenticateGuest, controller.getOrdersByTable);
+router.post("/table/:tableNumber/settle", authenticateGuest, controller.settleTableOrders);
 
 // ── Admin Routes (JWT bearer token) ─────────────────────────────────────────
 router.get("/", authenticate, authorize("admin"), controller.getAllOrders);
